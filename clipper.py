@@ -1796,7 +1796,7 @@ def main():
     ap.add_argument("--overlay", choices=["all", "captions", "title", "none"], default="all",
                     help="burn in word-by-word captions and/or a title bar (default: both)")
     ap.add_argument("--watermark", default=None,
-                    help="your handle, burned in small at the top-left of every clip "
+                    help="your handle, burned in small on the left just below the video "
                          "(default: the first line of watermark.txt next to clipper.py; "
                          "--watermark '' for none)")
     ap.add_argument("--no-teaser", action="store_true",
