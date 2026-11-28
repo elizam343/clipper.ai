@@ -1531,6 +1531,31 @@ def hook_image(hook, W, tmp: Path):
     return f, h
 
 
+WATERMARK_FILE = Path(__file__).with_name("watermark.txt")
+
+
+def default_watermark() -> str:
+    """Your handle from watermark.txt next to clipper.py (git-ignored), else none."""
+    try:
+        return WATERMARK_FILE.read_text().strip().splitlines()[0].strip()
+    except (OSError, IndexError):
+        return ""
+
+
+def watermark_image(text, tmp: Path):
+    """Your handle as small, slightly see-through white text with a soft outline; (path, w, h)."""
+    from PIL import Image, ImageDraw
+    font = overlay_font(32)
+    probe = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+    w = int(probe.textlength(text, font=font)) + 16
+    img = Image.new("RGBA", (w, 32 + 20), (0, 0, 0, 0))
+    ImageDraw.Draw(img).text((8, 6), text, font=font, fill=(255, 255, 255, 190),
+                             stroke_width=3, stroke_fill=(0, 0, 0, 140))
+    f = tmp / "watermark.png"
+    img.save(f)
+    return f, img.width, img.height
+
+
 def teaser_window(clip: Clip):
     """The 1-3.5 s to replay at the very start: the hook line if it can be found in the
     clip's words, else the most exciting moment. None if it's already in the opening."""
@@ -1579,11 +1604,12 @@ def finish(video: Path, clip: Clip, box, W, H, a):
     want_title = a.overlay in ("all", "title") and bool(title)
     want_cap = a.overlay in ("all", "captions") and bool(clip.words)
     want_thumb = not a.no_thumbnail
+    mark = (getattr(a, "watermark", "") or "").strip()
     clip_dur = clip.end - clip.start
     tw = None if getattr(a, "no_teaser", False) else teaser_window(clip)
     T = (tw[1] - tw[0]) if tw else 0.0
     dur = clip_dur + T
-    if not (want_title or want_cap or want_thumb or tw):
+    if not (want_title or want_cap or want_thumb or tw or mark):
         return
     if tw:
         log(f"  cold open: {T:.1f}s from {tw[0] - clip.start:.1f}s in")
@@ -1607,6 +1633,12 @@ def finish(video: Path, clip: Clip, box, W, H, a):
     if want_title:
         inputs += ["-loop", "1", "-i", str(tf)]
         steps.append(f"overlay=0:{ty}:shortest=1")
+    if mark:    # your handle, small on the left: clear of webcams (often top-left in the
+        # picture) and of TikTok's and YouTube's buttons down the right side
+        wf, ww, wh = watermark_image(mark, tmp)
+        wy = (box[1] + 2) if box else int(H * 0.26)
+        inputs += ["-loop", "1", "-i", str(wf)]
+        steps.append(f"overlay=24:{wy}:shortest=1")
     if want_cap:
         chunks = caption_chunks(clip.words, clip.start, clip.end)
         if tw:  # teaser captions first, then the clip's, shifted by the teaser length
@@ -1763,6 +1795,10 @@ def main():
                     "(landscape clips use the same size, letterboxed)")
     ap.add_argument("--overlay", choices=["all", "captions", "title", "none"], default="all",
                     help="burn in word-by-word captions and/or a title bar (default: both)")
+    ap.add_argument("--watermark", default=None,
+                    help="your handle, burned in small at the top-left of every clip "
+                         "(default: the first line of watermark.txt next to clipper.py; "
+                         "--watermark '' for none)")
     ap.add_argument("--no-teaser", action="store_true",
                     help="don't open each clip with a 1-3 s preview of its best line")
     ap.add_argument("--no-thumbnail", action="store_true", help="don't save a thumbnail .jpg per clip")
@@ -1772,6 +1808,8 @@ def main():
                     help="post caption (title, text, hashtags) per clip. auto: written by Claude "
                          "when credentials are set, else basic; basic: offline, from the transcript")
     a = ap.parse_args()
+    if a.watermark is None:
+        a.watermark = default_watermark()
     if a.format is None:
         a.format = ask_format() if (sys.stdin.isatty() and not a.analyze_only) else "portrait"
     log(f"format: {a.format}")

@@ -124,6 +124,16 @@ preview of its best moment, then plays from the top. The preview is the clip's *
 the clip's most exciting moment. Clips whose best moment is already in the first few
 seconds don't get one. The burned-in captions follow along.
 
+### Watermark (`--watermark`)
+
+Put your handle in a file named `watermark.txt` next to `clipper.py` (for example
+`@yourname`) and every clip gets it burned in, small and slightly see-through, on the
+left just below the video (or about a quarter of the way down on full-frame portrait
+clips). That spot stays clear of webcams, which often sit top-left, and of TikTok's and
+YouTube's buttons on the right. The file is git-ignored. `--watermark "@other"`
+overrides it for one run, and `--watermark ""` turns it off. A watermark brands your
+clips. It doesn't stop TikTok from marking reposted footage as unoriginal.
+
 ### Post captions (`--captions auto|basic|off`)
 
 Every clip gets a caption you can paste when you post it: a title, a description,
