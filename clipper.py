@@ -696,19 +696,21 @@ TIKTOK_LINE_RULES = (
     "funniest moment or line, worded differently from the YouTube caption. One emoji is fine. "
     "No hashtags or links")
 TIKTOK_TAG_RULES = (
-    "exactly 5 hashtags, in this order: the creator; the game or topic only if it's widely "
-    "known and searched (e.g. #fnaf, #gmod, #minecraft; skip obscure game names); a broad one "
-    "people browse (#gaming or #funny); the creator's clips tag (e.g. #markiplierclips, "
-    "#jacksepticeyeclips); and a moment tag for what kind of clip it is (#funnymoments, "
-    "#jumpscare, #gamingclips, #fail). If the game is skipped, add another fitting broad or "
-    "moment tag to make 5. No #shorts and no #fyp")
+    "exactly 4 hashtags, in this order: the creator; the game or topic only if it's widely "
+    "known and searched (e.g. #fnaf, #gmod, #minecraft; skip obscure game names, and use a "
+    "broad one people browse like #gaming instead); the creator's clips tag (e.g. "
+    "#markiplierclips, #jacksepticeyeclips); and a moment tag for what kind of clip it is "
+    "(#funnymoments, #jumpscare, #gamingclips, #fail). #fyp is added automatically as the "
+    "third tag, so don't include it. No #shorts")
+TIKTOK_FYP = "#fyp"
 
 
 def tiktok_caption(line: str, hashtags, meta: dict) -> str:
-    """'<one short line> #a #b #c' plus the credit; #shorts is YouTube-only."""
+    """'<one short line> #a #b #fyp #c #d' plus the credit; #shorts is YouTube-only."""
     tags = [t if t.startswith("#") else "#" + t for t in hashtags]
     tags = [t for t in dict.fromkeys(t.lower() for t in tags)
-            if t not in ("#shorts", "#youtubeshorts")][:TIKTOK_TAGS]
+            if t not in ("#shorts", "#youtubeshorts", TIKTOK_FYP)]
+    tags = (tags[:2] + [TIKTOK_FYP] + tags[2:])[:TIKTOK_TAGS]   # For You page tag, 3rd of 5
     line = re.sub(r"\s*#\w+", "", line).strip()
     if len(line) > TIKTOK_LINE_MAX + 10:   # TikTok cuts captions off after about 2 lines
         line = line[:TIKTOK_LINE_MAX + 10].rsplit(" ", 1)[0].rstrip(",.;:-") + "…"
