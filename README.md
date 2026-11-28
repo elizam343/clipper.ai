@@ -177,13 +177,13 @@ Full video: https://www.youtube.com/watch?v=zFk_JjsTMKc
 Tags: jacksepticeye, jacksepticeye funny moments, jacksepticeye shorts, ear surgery, ...
 
 TikTok / Reels:
-Drilling into Billy's head was a bad idea 😬 #jacksepticeye #gaming #funny
+Drilling into Billy's head was a bad idea 😬 #jacksepticeye #gaming #funny #jacksepticeyeclips #funnymoments
 🎥 Full video: @jacksepticeye on YouTube
 ```
 
 The `TikTok / Reels:` block at the end is the caption to paste when posting the same
 clip to TikTok or Instagram Reels: one short line (about 60 characters, so TikTok shows it
-without cutting it off) worded differently from the YouTube one, 3 hashtags (no `#shorts`)
+without cutting it off) worded differently from the YouTube one, 5 hashtags (creator, game, a broad tag, the creator's clips tag and a moment tag; no `#shorts`)
 and a credit by name, since captions there can't hold links. `upload.py` ignores it.
 The clip's thumbnail `.jpg` is 9:16 and works as the TikTok **cover** and the Reel's cover
 (in TikTok: Edit cover, then add it from your photos),

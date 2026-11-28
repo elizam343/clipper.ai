@@ -690,15 +690,18 @@ RESTRICTED_WORDS_RULE = (
 
 # TikTok shows about 2 lines of a caption before "more", so keep it short
 TIKTOK_LINE_MAX = 60
-TIKTOK_TAGS = 3
+TIKTOK_TAGS = 5
 TIKTOK_LINE_RULES = (
     "ONE short hook line, at most 60 characters so TikTok shows it in full: lead with the "
     "funniest moment or line, worded differently from the YouTube caption. One emoji is fine. "
     "No hashtags or links")
 TIKTOK_TAG_RULES = (
-    "exactly 3 hashtags: the creator, the game or topic only if it's widely known and "
-    "searched (e.g. #fnaf, #gmod, #minecraft; skip obscure game names), and a broad one "
-    "people browse (#gaming or #funny) to make 3. No #shorts")
+    "exactly 5 hashtags, in this order: the creator; the game or topic only if it's widely "
+    "known and searched (e.g. #fnaf, #gmod, #minecraft; skip obscure game names); a broad one "
+    "people browse (#gaming or #funny); the creator's clips tag (e.g. #markiplierclips, "
+    "#jacksepticeyeclips); and a moment tag for what kind of clip it is (#funnymoments, "
+    "#jumpscare, #gamingclips, #fail). If the game is skipped, add another fitting broad or "
+    "moment tag to make 5. No #shorts and no #fyp")
 
 
 def tiktok_caption(line: str, hashtags, meta: dict) -> str:
