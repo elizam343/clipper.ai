@@ -127,10 +127,10 @@ seconds don't get one. The burned-in captions follow along.
 ### Watermark (`--watermark`)
 
 Put your handle in a file named `watermark.txt` next to `clipper.py` (for example
-`@yourname`) and every clip gets it burned in, small and slightly see-through, on the
-left just below the video (or about a quarter of the way down on full-frame portrait
-clips). That spot stays clear of webcams, which often sit top-left, and of TikTok's and
-YouTube's buttons on the right. The file is git-ignored. `--watermark "@other"`
+`@yourname`) and every clip gets it burned in, small and slightly see-through, centred
+under the title card like a byline, on the thumbnail too. Webcams usually sit top-left,
+and the top bar stays clear of TikTok's and YouTube's buttons. Clips without a title card
+get it on the left just below the video instead. The file is git-ignored. `--watermark "@other"`
 overrides it for one run, and `--watermark ""` turns it off. A watermark brands your
 clips. It doesn't stop TikTok from marking reposted footage as unoriginal.
 

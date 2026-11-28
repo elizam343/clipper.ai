@@ -1621,10 +1621,20 @@ def finish(video: Path, clip: Clip, box, W, H, a):
         cap_y, title_bottom = bottom + 40, top - 40
     else:       # full-frame vertical: title near the top, captions in the lower middle
         cap_y, title_bottom = int(H * 0.62), None
-    tf = None
+    tf = wf = None
+    if mark:
+        wf, ww, wh = watermark_image(mark, tmp)
     if title:
         tf, th = title_image(title, W, tmp)
+        if wf and want_title and title_bottom:   # make room for the handle under the card
+            title_bottom = box[0] - 24 - wh
         ty = max(30, title_bottom - th) if title_bottom else int(H * 0.08)
+    if wf:      # your handle, centred under the title card like a byline; with no title,
+        # small on the left just below the video, clear of webcams and the apps' buttons
+        if tf and want_title:
+            wx, wy = (W - ww) // 2, ty + th + 2
+        else:
+            wx, wy = 24, (box[1] + 2) if box else int(H * 0.26)
     frame = tmp / "frame.png"
     if want_thumb:  # grab the frame before captions are burned in
         run(["ffmpeg", "-v", "error", "-y", "-ss", f"{clip_dur * 0.4:.2f}", "-i", str(video),
@@ -1633,12 +1643,9 @@ def finish(video: Path, clip: Clip, box, W, H, a):
     if want_title:
         inputs += ["-loop", "1", "-i", str(tf)]
         steps.append(f"overlay=0:{ty}:shortest=1")
-    if mark:    # your handle, small on the left: clear of webcams (often top-left in the
-        # picture) and of TikTok's and YouTube's buttons down the right side
-        wf, ww, wh = watermark_image(mark, tmp)
-        wy = (box[1] + 2) if box else int(H * 0.26)
+    if wf:
         inputs += ["-loop", "1", "-i", str(wf)]
-        steps.append(f"overlay=24:{wy}:shortest=1")
+        steps.append(f"overlay={wx}:{wy}:shortest=1")
     if want_cap:
         chunks = caption_chunks(clip.words, clip.start, clip.end)
         if tw:  # teaser captions first, then the clip's, shifted by the teaser length
@@ -1688,6 +1695,8 @@ def finish(video: Path, clip: Clip, box, W, H, a):
         img = Image.open(frame).convert("RGBA")
         if tf:
             img.alpha_composite(Image.open(tf), (0, ty))
+        if wf and tf and want_title:
+            img.alpha_composite(Image.open(wf), (wx, wy))
         if hook:
             hf, hh = hook_image(hook, W, tmp)
             hy = cap_y if box else int(H * 0.60)
@@ -1796,7 +1805,7 @@ def main():
     ap.add_argument("--overlay", choices=["all", "captions", "title", "none"], default="all",
                     help="burn in word-by-word captions and/or a title bar (default: both)")
     ap.add_argument("--watermark", default=None,
-                    help="your handle, burned in small on the left just below the video "
+                    help="your handle, burned in small under the title card "
                          "(default: the first line of watermark.txt next to clipper.py; "
                          "--watermark '' for none)")
     ap.add_argument("--no-teaser", action="store_true",
