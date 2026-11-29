@@ -316,7 +316,7 @@ def calendar():
                 continue
             if t.date() < today - dt.timedelta(days=7):
                 continue
-            title = r.get("title") or re.sub(r"^\d+ - | \(landscape\)\.mp4$|\.mp4$", "", r["file"])
+            title = r.get("title") or re.sub(r"^\d+(_\d+ | - )| \(landscape\)\.mp4$| landscape\.mp4$|\.mp4$", "", r["file"])
             days.setdefault(t.date().isoformat(), []).append(dict(
                 time=t.strftime("%H:%M"), title=title, where=where, url=r.get(url_col, ""),
                 views=r.get("views", "") if where == "YouTube" else r.get(f"{'tiktok' if where == 'TikTok' else 'ig'}_views", ""),

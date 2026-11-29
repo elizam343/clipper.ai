@@ -1005,16 +1005,21 @@ def make_captions(clips, meta: dict, use_claude: bool):
     log(f"captions: {len(clips)} written ({caps[0]['source'] if caps else 'none'})")
 
 
+def clip_score10(c: Clip) -> int:
+    """The clip's score out of 10 (the same blended score that ranks the clips)."""
+    return max(1, min(10, round(c.score * 10)))
+
+
 def clip_stem(k: int, c: Clip) -> str:
-    """'01 - <caption title>' when the clip has a caption, else 'clip_01_12m34s'."""
+    """'01_7 <caption title>' (clip number _ score out of 10), else 'clip_01_12m34s'."""
     title = (c.caption or {}).get("title") or ""
-    title = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "", title)
+    title = re.sub(r'[\\/:*?"<>|()\x00-\x1f]', "", title)
     title = re.sub(r"\s+", " ", title).strip(" .#")
     if not title:
         return f"clip_{k:02d}_{int(c.start // 60):02d}m{int(c.start % 60):02d}s"
     if len(title) > 80:
         title = title[:80].rsplit(" ", 1)[0].rstrip(" .,")
-    return f"{k:02d} - {title}"
+    return f"{k:02d}_{clip_score10(c)} {title}"
 
 
 def write_caption_file(path: Path, cap: dict):
@@ -1933,7 +1938,8 @@ def main():
     for k, c in enumerate(clips, 1):
         stem = clip_stem(k, c)
         name = f"{stem}.mp4"
-        lname = f"{stem} (landscape).mp4" if c.caption else f"{stem}_landscape.mp4"
+        # one format: just the name; with --format both the landscape copy gets a suffix
+        lname = f"{stem} landscape.mp4" if portrait else name
         c.files = ([name] if portrait else []) + ([lname] if landscape else [])
         c.file = c.files[0]
         if c.caption:

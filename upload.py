@@ -61,6 +61,16 @@ def read_caption(txt: Path) -> dict:
     return dict(title=title, description="\n\n".join(desc), hashtags=hashtags, tags=tags)
 
 
+def caption_file(folder: Path, fname: str) -> Path:
+    """The .txt that goes with a clip video (also finds older ' (landscape)' names)."""
+    stem = fname.removesuffix(".mp4")
+    for s in (stem, stem.removesuffix(" (landscape)"), stem.removesuffix(" landscape"),
+              stem.removesuffix("_landscape")):
+        if (folder / f"{s}.txt").exists():
+            return folder / f"{s}.txt"
+    return folder / f"{stem}.txt"
+
+
 def clip_entries(folder: Path):
     """(video file, thumbnail, caption) for each clip in a clipper output folder, in order."""
     js = json.loads((folder / "clips.json").read_text())
@@ -68,8 +78,7 @@ def clip_entries(folder: Path):
     for cl in js["clips"]:
         for f in cl["files"]:
             video = folder / f
-            stem = f.replace(" (landscape).mp4", "").removesuffix(".mp4")
-            txt = folder / f"{stem}.txt"
+            txt = caption_file(folder, f)
             thumb = video.with_name(video.stem + " thumbnail.jpg")
             if video.exists() and txt.exists():
                 out.append(dict(folder=folder.name, file=f, video=video, txt=txt,

@@ -95,7 +95,7 @@ Choose 1/2/3 [1]:
 In scripts or other non-interactive runs it uses portrait without asking. Portrait
 clips use the layouts below. Landscape clips are also vertical 1080×1920 Shorts, but
 with nothing cropped: the whole frame sits in the middle with black bars above and
-below. Their files end in ` (landscape).mp4`.
+below. With `--format both` the landscape copy ends in ` landscape.mp4`.
 
 ### On-screen captions and title (`--overlay all|captions|title|none`)
 
@@ -374,10 +374,9 @@ and upload date:
 ```
 clips/
   OPERATE ON BILLY! Tonsil, Ear and Heart Surgery - jacksepticeye - 2015-03-05/
-    04 - God what are we doing.mp4
-    04 - God what are we doing (landscape).mp4    (with --format landscape or both)
-    04 - God what are we doing thumbnail.jpg
-    04 - God what are we doing.txt                (post caption)
+    04_7 God what are we doing.mp4               (clip number _ score out of 10, then the title)
+    04_7 God what are we doing thumbnail.jpg
+    04_7 God what are we doing.txt               (post caption)
     clips.json
   .work/                             (downloaded videos, reused on re-runs)
 ```

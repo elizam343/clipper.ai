@@ -41,6 +41,7 @@ import sys
 from pathlib import Path
 
 import clipper
+import upload
 
 
 def log(*a):
@@ -119,8 +120,7 @@ def captions(folder: Path, force: bool):
         line, tags = got.get(i, (cap["title"], cap.get("hashtags") or []))
         cap["tiktok"] = clipper.clean_tiktok(clipper.tiktok_caption(line, tags, meta))
         for f in c["files"]:
-            stem = f.replace(" (landscape).mp4", "").removesuffix(".mp4")
-            txt = folder / f"{stem}.txt"
+            txt = upload.caption_file(folder, f)
             if txt.exists():
                 set_tiktok_block(txt, cap["tiktok"])
     js_path.write_text(json.dumps(js, indent=2))
@@ -290,8 +290,7 @@ def resolve_clips(queue_dir: Path, numbers, files):
         out.append((f, f.name, f.parent))
     res = []
     for video, fname, folder in out:
-        stem = fname.replace(" (landscape).mp4", "").removesuffix(".mp4")
-        txt = folder / f"{stem}.txt"
+        txt = upload.caption_file(folder, fname)
         if not video.exists() or not txt.exists():
             sys.exit(f"[tiktok] can't find {video.name} and its .txt")
         res.append((video, txt, folder.name, fname))
@@ -417,7 +416,7 @@ def queue(folders, per_day: int, days: int, times, start: dt.date, log_path: Pat
         day = start + dt.timedelta(days=k // per_day)
         at = dt.datetime.combine(day, times[k % per_day])
         label = f"{at:%a %b %d} {at:%-I%p}".replace("AM", "am").replace("PM", "pm")
-        name = f"{k + 1:02d} - {label} - {e['video'].stem.replace(' (landscape)', '')}.mp4"
+        name = f"{k + 1:02d} - {label} - {e['video'].stem.replace(' (landscape)', '').removesuffix(' landscape')}.mp4"
         try:
             os.link(e["video"], out / name)   # hard link: no extra disk space
         except OSError:
