@@ -39,6 +39,7 @@ SR = 16000          # analysis sample rate
 HOP = 0.1           # loudness hop (s)
 RES = 0.5           # scoring resolution (s)
 LAYOUTS = ["auto", "track", "split", "screen", "blur"]
+TITLE_SECONDS = 3.0  # full-frame clips: the title card shows this long, then gets out of the way
 SCREEN_TOP = 0.35  # facecam panel height in the screen layout, as a share of the frame
 SCREEN_MOTION = 4.0  # mean pixel change (0-255) outside the facecam that counts as gameplay
 
@@ -1676,7 +1677,10 @@ def finish(video: Path, clip: Clip, box, W, H, a):
     inputs, steps = [], []
     if want_title:
         inputs += ["-loop", "1", "-i", str(tf)]
-        steps.append(f"overlay=0:{ty}:shortest=1")
+        # letterboxed clips keep it in the black bar; on full-frame video it would cover the
+        # action, so it only opens the clip (the thumbnail and the watermark keep it in place)
+        when = "" if box else f":enable='lt(t,{TITLE_SECONDS:g})'"
+        steps.append(f"overlay=0:{ty}:shortest=1{when}")
     if wf:
         inputs += ["-loop", "1", "-i", str(wf)]
         steps.append(f"overlay={wx}:{wy}:shortest=1")
