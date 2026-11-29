@@ -143,7 +143,7 @@ caption is saved as a `.txt` with the same name and in `clips.json`.
 
 Descriptions are kept short, since Shorts viewers rarely open them: one line saying what
 happens (with the words people search for), then `🎥 Full video by @creator: <link>`.
-Only the first 3 hashtags show (above the title), so it's `#shorts` plus the 2 best.
+The YouTube hashtags are the TikTok set without `#fyp`: `#shorts`, the creator, the game, the creator's clips tag and a moment tag (e.g. `#shorts #markiplier #fnaf #markiplierclips #jumpscare`). Only the first 3 show above the title, so those are `#shorts`, the creator and the game.
 
 - **auto** (default): Claude writes the captions from each clip's transcript in one
   request. Needs `pip install anthropic` and an API key

@@ -654,8 +654,8 @@ def family_friendly(cap: dict) -> dict:
         cap["youtube_title"] = yt[:1].upper() + yt[1:]
     cap["caption"] = clean_swears(cap["caption"])
     cap["hook"] = clean_swears(cap.get("hook") or "")
-    # only the first 3 hashtags show (above the title), so keep #shorts plus the 2 best
-    cap["hashtags"] = [t for t in cap["hashtags"] if not has_swear(t.lstrip("#"))][:3]
+    # #shorts, creator, game, clips tag, moment tag (the first 3 show above the title)
+    cap["hashtags"] = [t for t in cap["hashtags"] if not has_swear(t.lstrip("#"))][:5]
     cap["tags"] = [t for t in cap.get("tags") or [] if not has_swear(t)]
     if cap.get("tiktok"):
         cap["tiktok"] = clean_tiktok(cap["tiktok"])
@@ -718,6 +718,14 @@ def tiktok_caption(line: str, hashtags, meta: dict) -> str:
     if len(line) > TIKTOK_LINE_MAX + 10:   # TikTok cuts captions off after about 2 lines
         line = line[:TIKTOK_LINE_MAX + 10].rsplit(" ", 1)[0].rstrip(",.;:-") + "…"
     return "\n".join(x for x in [" ".join([line] + tags).strip(), tiktok_credit(meta)] if x)
+
+
+def youtube_hashtags(tiktok: str) -> list:
+    """The TikTok set for YouTube: #shorts, then creator, game, clips tag, moment tag (no #fyp).
+    Only the first 3 show above the title, so those are #shorts, the creator and the game."""
+    tags = [t for t in dict.fromkeys(re.findall(r"#\w+", tiktok.split("\n")[0].lower()))
+            if t not in (TIKTOK_FYP, "#shorts", "#youtubeshorts")]
+    return ["#shorts"] + tags if tags else []
 
 
 def _tag(s: str) -> str:
@@ -1000,11 +1008,12 @@ def claude_captions(clips, meta: dict):
         cap = re.sub(r"\s*#\w+", "", d["caption"]).strip()   # hashtags go in their own line
         if credit_line(meta):
             cap += "\n" + credit_line(meta)
-        out.append(dict(title=d["title"], youtube_title=d.get("youtube_title", ""), caption=cap, hashtags=tags, hook=d.get("hook", ""),
+        tiktok = tiktok_caption(d.get("tiktok") or d["title"],
+                                re.findall(r"#\w+", d.get("tiktok") or "") or tags, meta)
+        out.append(dict(title=d["title"], youtube_title=d.get("youtube_title", ""), caption=cap,
+                        hashtags=youtube_hashtags(tiktok) or tags, hook=d.get("hook", ""),
                         tags=youtube_tags(c, meta, first=d["tags"]), source="claude",
-                        tiktok=tiktok_caption(d.get("tiktok") or d["title"],
-                                              re.findall(r"#\w+", d.get("tiktok") or "") or tags,
-                                              meta)))
+                        tiktok=tiktok))
     return out
 
 
