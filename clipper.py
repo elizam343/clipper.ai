@@ -649,6 +649,9 @@ def family_friendly(cap: dict) -> dict:
     cap["title"] = clean_swears(cap["title"])
     if cap["title"]:
         cap["title"] = cap["title"][0].upper() + cap["title"][1:]
+    if cap.get("youtube_title"):
+        yt = clean_swears(cap["youtube_title"])
+        cap["youtube_title"] = yt[:1].upper() + yt[1:]
     cap["caption"] = clean_swears(cap["caption"])
     cap["hook"] = clean_swears(cap.get("hook") or "")
     # only the first 3 hashtags show (above the title), so keep #shorts plus the 2 best
@@ -683,7 +686,7 @@ def tiktok_credit(meta: dict) -> str:
 
 # Violent words in a title or caption get a Short shown to fewer people, even in a game
 RESTRICTED_WORDS_RULE = (
-    "Also keep violent and sensitive words out of the title, hook, caption, hashtags and "
+    "Also keep violent and sensitive words out of the title, YouTube title, hook, caption, hashtags and "
     "TikTok line, even when it's only a game: kill, killed, murder, dead, die, shoot, gun, bomb, "
     "blood, suicide and the like. Platforms limit how far those posts reach. Say it another "
     "way (\"took him out\", \"I didn't do it\", \"wiped\").")
@@ -919,9 +922,11 @@ def claude_captions(clips, meta: dict):
         + (f"Creator's summary of the video: {meta['summary']}\n" if meta.get("summary") else "")
         + "\nFor each clip write a post caption based on what actually happens in its transcript "
         "(the chapter, when given, says which part of the video it's from):\n"
-        "- title: at most 60 characters; it is also the clip's file name. Most YouTube Shorts "
-        "views now come from search, so build the title around the phrase a fan would type to "
-        "find this moment: a famous line or meme from the clip or game (e.g. \"The Bite of '87\", "
+        "- title: a short, punchy title, at most 60 characters; it is also the clip's file "
+        "name, the title card on the video and the TikTok post's title\n"
+        "- youtube_title: the title for the YouTube upload, at most 70 characters. Most YouTube "
+        "Shorts views come from search, so build it around the phrase a fan would type to find "
+        "this moment: a famous line or meme from the clip or game (e.g. \"The Bite of '87\", "
         "\"stuffed in a Freddy suit\"), the character, item or level name, or the creator plus "
         "what happens. Use the exact wording people search, not a description of the scene. "
         "Only when the clip has nothing famous or searchable in it, use a short line quoted from "
@@ -952,11 +957,12 @@ def claude_captions(clips, meta: dict):
         "properties": {"captions": {"type": "array", "items": {
             "type": "object",
             "properties": {"id": {"type": "integer"}, "title": {"type": "string"},
+                           "youtube_title": {"type": "string"},
                            "caption": {"type": "string"},
                            "hashtags": {"type": "array", "items": {"type": "string"}},
                            "tags": {"type": "array", "items": {"type": "string"}},
                            "hook": {"type": "string"}, "tiktok": {"type": "string"}},
-            "required": ["id", "title", "caption", "hashtags", "tags", "hook", "tiktok"],
+            "required": ["id", "title", "youtube_title", "caption", "hashtags", "tags", "hook", "tiktok"],
             "additionalProperties": False}}},
         "required": ["captions"],
         "additionalProperties": False}
@@ -994,7 +1000,7 @@ def claude_captions(clips, meta: dict):
         cap = re.sub(r"\s*#\w+", "", d["caption"]).strip()   # hashtags go in their own line
         if credit_line(meta):
             cap += "\n" + credit_line(meta)
-        out.append(dict(title=d["title"], caption=cap, hashtags=tags, hook=d.get("hook", ""),
+        out.append(dict(title=d["title"], youtube_title=d.get("youtube_title", ""), caption=cap, hashtags=tags, hook=d.get("hook", ""),
                         tags=youtube_tags(c, meta, first=d["tags"]), source="claude",
                         tiktok=tiktok_caption(d.get("tiktok") or d["title"],
                                               re.findall(r"#\w+", d.get("tiktok") or "") or tags,
@@ -1031,7 +1037,10 @@ def clip_stem(k: int, c: Clip) -> str:
 
 
 def write_caption_file(path: Path, cap: dict):
-    text = f"{cap['title']}\n\n{cap['caption']}\n\n{' '.join(cap['hashtags'])}\n"
+    text = f"{cap['title']}\n\n"
+    if cap.get("youtube_title"):
+        text += f"YouTube title: {cap['youtube_title']}\n\n"
+    text += f"{cap['caption']}\n\n{' '.join(cap['hashtags'])}\n"
     if cap.get("tags"):
         text += f"\nTags: {', '.join(cap['tags'])}\n"
     if cap.get("tiktok"):

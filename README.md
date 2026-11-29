@@ -178,6 +178,8 @@ tags for the clip come first.
 ```
 God what are we doing?
 
+YouTube title: Jacksepticeye Operate On Billy "I'm Drilling a Hole Into Your Head"
+
 “I'm drilling a hole right into your head That's disgusting.”
 Ear Surgery, from @jacksepticeye's “OPERATE ON BILLY! | Tonsil, Ear and Heart Surgery”.
 Full video: https://www.youtube.com/watch?v=zFk_JjsTMKc
@@ -190,6 +192,12 @@ TikTok / Reels:
 Drilling into Billy's head was a bad idea 😬 #jacksepticeye #gaming #fyp #jacksepticeyeclips #funnymoments
 🎥 Full video: @jacksepticeye on YouTube
 ```
+
+The first line is the short title, also shown on the video's title card. The
+`YouTube title:` line is what the uploader uses on YouTube instead: it's built around what
+fans search for (a famous line, a character or level, the creator), because most YouTube
+Shorts views on this channel come from search. Older `.txt` files without that line use the
+first line on YouTube too.
 
 The `TikTok / Reels:` block at the end is the caption to paste when posting the same
 clip to TikTok or Instagram Reels: one short line (about 60 characters, so TikTok shows it

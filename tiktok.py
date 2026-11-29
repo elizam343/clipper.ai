@@ -312,7 +312,7 @@ def post(clips, privacy: str, allow_comments: bool, allow_duet: bool, allow_stit
     max_s = info.get("max_video_post_duration_sec") or 0
     plan = []
     for video, txt, folder, fname in clips:
-        caption = social_block(txt) or upload.read_caption(txt)["title"]
+        caption = social_block(txt) or upload.read_caption(txt)["short_title"]
         secs = video_seconds(video)
         if max_s and secs > max_s:
             sys.exit(f"[tiktok] {video.name} is {secs:.0f}s; this account allows {max_s}s")
@@ -423,7 +423,7 @@ def queue(folders, per_day: int, days: int, times, start: dt.date, log_path: Pat
             shutil.copy2(e["video"], out / name)
         items.append(dict(n=k + 1, name=name, at=at.isoformat(timespec="minutes"),
                           folder=str(e["video"].parent.resolve()), file=e["file"]))
-        cap = social_block(e["txt"]) or upload.read_caption(e["txt"])["title"]
+        cap = social_block(e["txt"]) or upload.read_caption(e["txt"])["short_title"]
         on_yt = yt.get((e["folder"], e["file"]))
         lines.append(f"=== {k + 1:02d}  {label}  ({e['folder'].split(' - ')[0][:40]}"
                      f"{'; on YouTube ' + on_yt[:10] if on_yt else ''})\n{cap}\n")

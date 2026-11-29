@@ -52,13 +52,16 @@ def read_caption(txt: Path) -> dict:
     for b in blocks[1:]:
         if re.match(SOCIAL_HEADER_RE, b.split("\n", 1)[0]):
             continue   # the TikTok / Reels caption isn't part of the YouTube post
+        elif b.startswith("YouTube title:"):
+            title = b[len("YouTube title:"):].strip() or title   # search-style title for YouTube
         elif b.startswith("Tags:"):
             tags = [t.strip() for t in b[5:].split(",") if t.strip()]
         elif all(w.startswith("#") for w in b.split()):
             hashtags = b.split()
         else:
             desc.append(b)
-    return dict(title=title, description="\n\n".join(desc), hashtags=hashtags, tags=tags)
+    return dict(title=title, short_title=blocks[0] if blocks else title,
+                description="\n\n".join(desc), hashtags=hashtags, tags=tags)
 
 
 def caption_file(folder: Path, fname: str) -> Path:
