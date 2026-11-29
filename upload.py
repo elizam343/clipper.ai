@@ -52,13 +52,26 @@ def read_caption(txt: Path) -> dict:
     for b in blocks[1:]:
         if re.match(SOCIAL_HEADER_RE, b.split("\n", 1)[0]):
             continue   # the TikTok / Reels caption isn't part of the YouTube post
+        elif b.startswith("YouTube title:"):
+            title = b[len("YouTube title:"):].strip() or title   # search-style title for YouTube
         elif b.startswith("Tags:"):
             tags = [t.strip() for t in b[5:].split(",") if t.strip()]
         elif all(w.startswith("#") for w in b.split()):
             hashtags = b.split()
         else:
             desc.append(b)
-    return dict(title=title, description="\n\n".join(desc), hashtags=hashtags, tags=tags)
+    return dict(title=title, short_title=blocks[0] if blocks else title,
+                description="\n\n".join(desc), hashtags=hashtags, tags=tags)
+
+
+def caption_file(folder: Path, fname: str) -> Path:
+    """The .txt that goes with a clip video (also finds older ' (landscape)' names)."""
+    stem = fname.removesuffix(".mp4")
+    for s in (stem, stem.removesuffix(" (landscape)"), stem.removesuffix(" landscape"),
+              stem.removesuffix("_landscape")):
+        if (folder / f"{s}.txt").exists():
+            return folder / f"{s}.txt"
+    return folder / f"{stem}.txt"
 
 
 def clip_entries(folder: Path):
@@ -68,8 +81,7 @@ def clip_entries(folder: Path):
     for cl in js["clips"]:
         for f in cl["files"]:
             video = folder / f
-            stem = f.replace(" (landscape).mp4", "").removesuffix(".mp4")
-            txt = folder / f"{stem}.txt"
+            txt = caption_file(folder, f)
             thumb = video.with_name(video.stem + " thumbnail.jpg")
             if video.exists() and txt.exists():
                 out.append(dict(folder=folder.name, file=f, video=video, txt=txt,

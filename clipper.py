@@ -55,17 +55,88 @@ def even(x):
 
 
 # --------------------------------------------------------------------------- ingest
-def ingest(src: str, workdir: Path, want_chat: bool):
-    """Return (video_path, chat_path_or_None, metadata with title / creator / date)."""
+def parse_time(s) -> float:
+    """Seconds from '5400', '1:30:00', '90:00' or '1h30m'."""
+    s = str(s).strip().lower()
+    m = re.fullmatch(r"(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+(?:\.\d+)?)s)?", s)
+    if m and any(m.groups()):
+        h, mi, se = (float(x or 0) for x in m.groups())
+        return h * 3600 + mi * 60 + se
+    try:
+        secs = 0.0
+        for part in s.split(":"):
+            secs = secs * 60 + float(part)
+        return secs
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a time: {s!r} (try 1:30:00 or 5400)")
+
+
+def fmt_time(t: float) -> str:
+    """5400.5 -> '1:30:00', 75 -> '1:15'."""
+    t = int(t)
+    return f"{t // 3600}:{t % 3600 // 60:02d}:{t % 60:02d}" if t >= 3600 else f"{t // 60}:{t % 60:02d}"
+
+
+def platform_name(extractor: str) -> str:
+    e = (extractor or "").lower()
+    return ("Twitch" if e.startswith("twitch") else "YouTube" if e.startswith("youtube")
+            else "Kick" if e.startswith("kick") else extractor or "")
+
+
+def clean_stream_title(title: str) -> str:
+    """Stream titles carry chat commands and sponsors ('... - !journey for 10% off - @Brand');
+    keep the parts that read like a title."""
+    parts = []
+    for x in re.split(r"\s+[-|•]\s+", title or ""):
+        if re.search(r"%|\boff\b|\bcode\b|sponsor|\bad\b|giveaway|merch", x, re.I):
+            continue   # promos
+        x = re.sub(r"(^|\s)[!@]\w+", " ", x)   # !commands, @brands
+        x = re.sub(r"\s+", " ", x).strip(" .,-|")
+        if x:
+            parts.append(x)
+    return " - ".join(parts) or (title or "").strip()
+
+
+def twitch_chat(vod_id: str, workdir: Path, section) -> Path | None:
+    """Chat replay of a Twitch VOD through TwitchDownloaderCLI, if it's installed."""
+    exe = shutil.which("TwitchDownloaderCLI")
+    if not exe:
+        log("Twitch chat: install TwitchDownloaderCLI to use chat spikes "
+            "(see README); going on with audio only")
+        return None
+    tag = f"_{int(section[0])}-{int(section[1]) if section[1] else 'end'}" if section else ""
+    out = workdir / f"twitch_{vod_id}{tag}.chat.json"
+    if out.exists():
+        return out
+    log("fetching Twitch chat replay")
+    cmd = [exe, "chatdownload", "--id", vod_id, "-o", str(out), "--collision", "Overwrite"]
+    if section:
+        cmd += ["-b", f"{int(section[0])}s"] + (["-e", f"{int(section[1])}s"] if section[1] else [])
+    subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL)
+    return out if out.exists() and out.stat().st_size > 0 else None
+
+
+def ingest(src: str, workdir: Path, want_chat: bool, section=None, max_height=1080):
+    """Return (video_path, chat_path_or_None, metadata with title / creator / date).
+    section=(start, end_or_None) downloads only that part of a URL (long streams); the
+    metadata then has offset=start, and times in the file start at 0."""
     if re.match(r"^https?://", src):
         if not shutil.which("yt-dlp"):
             sys.exit("yt-dlp is not installed: pip install yt-dlp")
-        log("downloading", src)
-        # one file per video id, so different URLs never reuse each other's download
-        out = workdir / "%(id)s.%(ext)s"
-        res = subprocess.run(["yt-dlp", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
+        log("downloading", src + (f" ({fmt_time(section[0])} to "
+                                  f"{fmt_time(section[1]) if section[1] else 'the end'})"
+                                  if section else ""))
+        # one file per video id (and part), so different URLs never reuse each other's download
+        tag = f"_{int(section[0])}-{int(section[1]) if section[1] else 'end'}" if section else ""
+        tag += f"_{max_height}p" if max_height != 1080 else ""
+        out = workdir / f"%(id)s{tag}.%(ext)s"
+        cut = (["--download-sections", f"*{section[0]}-{section[1] if section[1] else 'inf'}"]
+               if section else [])
+        h = max_height
+        res = subprocess.run(["yt-dlp", "-f", f"bv*[height<={h}]+ba/b[height<={h}]/b",
                               "--merge-output-format", "mp4", "--write-info-json",
-                              "--no-simulate", "--print", "after_move:filepath",
+                              "--no-simulate", "--print", "after_move:filepath", *cut,
                               "-o", str(out), src], stdout=subprocess.PIPE, text=True)
         lines = [l for l in res.stdout.splitlines() if l.strip()]
         if res.returncode or not lines or not Path(lines[-1]).exists():
@@ -76,7 +147,9 @@ def ingest(src: str, workdir: Path, want_chat: bool):
         if info.exists():
             j = json.loads(info.read_text())
             d = j.get("upload_date") or ""
-            meta = dict(title=j.get("title"), creator=j.get("channel") or j.get("uploader"),
+            plat = platform_name(j.get("extractor_key") or j.get("extractor"))
+            meta = dict(title=clean_stream_title(j.get("title")) if plat == "Twitch" else j.get("title"),
+                        creator=j.get("channel") or j.get("uploader"), platform=plat,
                         date=f"{d[:4]}-{d[4:6]}-{d[6:]}" if len(d) == 8 else None,
                         url=j.get("webpage_url") or src, id=j.get("id"),
                         summary=first_paragraph(j.get("description") or ""),
@@ -84,8 +157,12 @@ def ingest(src: str, workdir: Path, want_chat: bool):
                         tags=[str(x) for x in j.get("tags") or []],
                         chapters=[dict(start=c.get("start_time", 0), end=c.get("end_time"),
                                        title=c.get("title", "")) for c in j.get("chapters") or []])
+        if section:
+            meta["offset"] = section[0]
         chat = None
-        if want_chat and "youtu" in src:
+        if want_chat and meta.get("platform") == "Twitch" and str(meta.get("id", "")).startswith("v"):
+            chat = twitch_chat(meta["id"][1:], workdir, section)   # VODs only; clips have no chat
+        elif want_chat and "youtu" in src:
             log("fetching chat replay (if the video has one)")
             subprocess.run(["yt-dlp", "--skip-download", "--write-subs", "--sub-langs", "live_chat",
                             "-o", str(out), src],
@@ -572,10 +649,13 @@ def family_friendly(cap: dict) -> dict:
     cap["title"] = clean_swears(cap["title"])
     if cap["title"]:
         cap["title"] = cap["title"][0].upper() + cap["title"][1:]
+    if cap.get("youtube_title"):
+        yt = clean_swears(cap["youtube_title"])
+        cap["youtube_title"] = yt[:1].upper() + yt[1:]
     cap["caption"] = clean_swears(cap["caption"])
     cap["hook"] = clean_swears(cap.get("hook") or "")
-    # only the first 3 hashtags show (above the title), so keep #shorts plus the 2 best
-    cap["hashtags"] = [t for t in cap["hashtags"] if not has_swear(t.lstrip("#"))][:3]
+    # #shorts, creator, game, clips tag, moment tag (the first 3 show above the title)
+    cap["hashtags"] = [t for t in cap["hashtags"] if not has_swear(t.lstrip("#"))][:5]
     cap["tags"] = [t for t in cap.get("tags") or [] if not has_swear(t)]
     if cap.get("tiktok"):
         cap["tiktok"] = clean_tiktok(cap["tiktok"])
@@ -600,31 +680,52 @@ def clean_tiktok(text: str) -> str:
 def tiktok_credit(meta: dict) -> str:
     """TikTok and Instagram captions can't hold links, so credit the creator by name."""
     who = meta.get("handle") or meta.get("creator")
-    return f"🎥 Full video: {who} on YouTube" if who else ""
+    plat = meta.get("platform") or ("YouTube" if "youtu" in (meta.get("url") or "") else "")
+    return f"🎥 Full video: {who}{' on ' + plat if plat else ''}" if who else ""
 
+
+# Violent words in a title or caption get a Short shown to fewer people, even in a game
+RESTRICTED_WORDS_RULE = (
+    "Also keep violent and sensitive words out of the title, YouTube title, hook, caption, hashtags and "
+    "TikTok line, even when it's only a game: kill, killed, murder, dead, die, shoot, gun, bomb, "
+    "blood, suicide and the like. Platforms limit how far those posts reach. Say it another "
+    "way (\"took him out\", \"I didn't do it\", \"wiped\").")
 
 # TikTok shows about 2 lines of a caption before "more", so keep it short
 TIKTOK_LINE_MAX = 60
-TIKTOK_TAGS = 3
+TIKTOK_TAGS = 5
 TIKTOK_LINE_RULES = (
     "ONE short hook line, at most 60 characters so TikTok shows it in full: lead with the "
     "funniest moment or line, worded differently from the YouTube caption. One emoji is fine. "
     "No hashtags or links")
 TIKTOK_TAG_RULES = (
-    "exactly 3 hashtags: the creator, the game or topic only if it's widely known and "
-    "searched (e.g. #fnaf, #gmod, #minecraft; skip obscure game names), and a broad one "
-    "people browse (#gaming or #funny) to make 3. No #shorts")
+    "exactly 4 hashtags, in this order: the creator; the game or topic only if it's widely "
+    "known and searched (e.g. #fnaf, #gmod, #minecraft; skip obscure game names, and use a "
+    "broad one people browse like #gaming instead); the creator's clips tag (e.g. "
+    "#markiplierclips, #jacksepticeyeclips); and a moment tag for what kind of clip it is "
+    "(#funnymoments, #jumpscare, #gamingclips, #fail). #fyp is added automatically as the "
+    "third tag, so don't include it. No #shorts")
+TIKTOK_FYP = "#fyp"
 
 
 def tiktok_caption(line: str, hashtags, meta: dict) -> str:
-    """'<one short line> #a #b #c' plus the credit; #shorts is YouTube-only."""
+    """'<one short line> #a #b #fyp #c #d' plus the credit; #shorts is YouTube-only."""
     tags = [t if t.startswith("#") else "#" + t for t in hashtags]
     tags = [t for t in dict.fromkeys(t.lower() for t in tags)
-            if t not in ("#shorts", "#youtubeshorts")][:TIKTOK_TAGS]
+            if t not in ("#shorts", "#youtubeshorts", TIKTOK_FYP)]
+    tags = (tags[:2] + [TIKTOK_FYP] + tags[2:])[:TIKTOK_TAGS]   # For You page tag, 3rd of 5
     line = re.sub(r"\s*#\w+", "", line).strip()
     if len(line) > TIKTOK_LINE_MAX + 10:   # TikTok cuts captions off after about 2 lines
         line = line[:TIKTOK_LINE_MAX + 10].rsplit(" ", 1)[0].rstrip(",.;:-") + "…"
     return "\n".join(x for x in [" ".join([line] + tags).strip(), tiktok_credit(meta)] if x)
+
+
+def youtube_hashtags(tiktok: str) -> list:
+    """The TikTok set for YouTube: #shorts, then creator, game, clips tag, moment tag (no #fyp).
+    Only the first 3 show above the title, so those are #shorts, the creator and the game."""
+    tags = [t for t in dict.fromkeys(re.findall(r"#\w+", tiktok.split("\n")[0].lower()))
+            if t not in (TIKTOK_FYP, "#shorts", "#youtubeshorts")]
+    return ["#shorts"] + tags if tags else []
 
 
 def _tag(s: str) -> str:
@@ -829,7 +930,17 @@ def claude_captions(clips, meta: dict):
         + (f"Creator's summary of the video: {meta['summary']}\n" if meta.get("summary") else "")
         + "\nFor each clip write a post caption based on what actually happens in its transcript "
         "(the chapter, when given, says which part of the video it's from):\n"
-        "- title: a short, punchy title, at most 60 characters; it is also the clip's file name\n"
+        "- title: a short, punchy title, at most 60 characters; it is also the clip's file "
+        "name, the title card on the video and the TikTok post's title\n"
+        "- youtube_title: the title for the YouTube upload, at most 70 characters. Most YouTube "
+        "Shorts views come from search, so build it around the phrase a fan would type to find "
+        "this moment: a famous line or meme from the clip or game (e.g. \"The Bite of '87\", "
+        "\"stuffed in a Freddy suit\"), the character, item or level name, or the creator plus "
+        "what happens. Use the exact wording people search, not a description of the scene. "
+        "Only when the clip has nothing famous or searchable in it, use a short line quoted from "
+        "the transcript instead. The transcript is auto-generated and can mishear names; "
+        "spell games, characters and creators the way fans do (e.g. Yandere Simulator, not "
+        "'young dairy simulator')\n"
         "- hook: the clip's most attention-grabbing line for the thumbnail, quoted word for "
         "word (or lightly trimmed) from the transcript, 2 to 7 words, different from the title. "
         "Pick the line people would repeat: a shout, a punchline, a wild claim\n"
@@ -847,17 +958,19 @@ def claude_captions(clips, meta: dict):
         "when the transcript swears and even censored (no f***, sh*t, wtf); YouTube pushes "
         "Shorts that swear in the title or description to fewer people. Avoid sexual "
         "references too. Don't quote a line that swears; describe it instead.\n"
+        + RESTRICTED_WORDS_RULE + "\n"
         "Don't invent events that aren't in the transcript.\n\n" + json.dumps(items))
     schema = {
         "type": "object",
         "properties": {"captions": {"type": "array", "items": {
             "type": "object",
             "properties": {"id": {"type": "integer"}, "title": {"type": "string"},
+                           "youtube_title": {"type": "string"},
                            "caption": {"type": "string"},
                            "hashtags": {"type": "array", "items": {"type": "string"}},
                            "tags": {"type": "array", "items": {"type": "string"}},
                            "hook": {"type": "string"}, "tiktok": {"type": "string"}},
-            "required": ["id", "title", "caption", "hashtags", "tags", "hook", "tiktok"],
+            "required": ["id", "title", "youtube_title", "caption", "hashtags", "tags", "hook", "tiktok"],
             "additionalProperties": False}}},
         "required": ["captions"],
         "additionalProperties": False}
@@ -895,11 +1008,12 @@ def claude_captions(clips, meta: dict):
         cap = re.sub(r"\s*#\w+", "", d["caption"]).strip()   # hashtags go in their own line
         if credit_line(meta):
             cap += "\n" + credit_line(meta)
-        out.append(dict(title=d["title"], caption=cap, hashtags=tags, hook=d.get("hook", ""),
+        tiktok = tiktok_caption(d.get("tiktok") or d["title"],
+                                re.findall(r"#\w+", d.get("tiktok") or "") or tags, meta)
+        out.append(dict(title=d["title"], youtube_title=d.get("youtube_title", ""), caption=cap,
+                        hashtags=youtube_hashtags(tiktok) or tags, hook=d.get("hook", ""),
                         tags=youtube_tags(c, meta, first=d["tags"]), source="claude",
-                        tiktok=tiktok_caption(d.get("tiktok") or d["title"],
-                                              re.findall(r"#\w+", d.get("tiktok") or "") or tags,
-                                              meta)))
+                        tiktok=tiktok))
     return out
 
 
@@ -914,20 +1028,28 @@ def make_captions(clips, meta: dict, use_claude: bool):
     log(f"captions: {len(clips)} written ({caps[0]['source'] if caps else 'none'})")
 
 
+def clip_score10(c: Clip) -> int:
+    """The clip's score out of 10 (the same blended score that ranks the clips)."""
+    return max(1, min(10, round(c.score * 10)))
+
+
 def clip_stem(k: int, c: Clip) -> str:
-    """'01 - <caption title>' when the clip has a caption, else 'clip_01_12m34s'."""
+    """'01_7 <caption title>' (clip number _ score out of 10), else 'clip_01_12m34s'."""
     title = (c.caption or {}).get("title") or ""
-    title = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "", title)
+    title = re.sub(r'[\\/:*?"<>|()\x00-\x1f]', "", title)
     title = re.sub(r"\s+", " ", title).strip(" .#")
     if not title:
         return f"clip_{k:02d}_{int(c.start // 60):02d}m{int(c.start % 60):02d}s"
     if len(title) > 80:
         title = title[:80].rsplit(" ", 1)[0].rstrip(" .,")
-    return f"{k:02d} - {title}"
+    return f"{k:02d}_{clip_score10(c)} {title}"
 
 
 def write_caption_file(path: Path, cap: dict):
-    text = f"{cap['title']}\n\n{cap['caption']}\n\n{' '.join(cap['hashtags'])}\n"
+    text = f"{cap['title']}\n\n"
+    if cap.get("youtube_title"):
+        text += f"YouTube title: {cap['youtube_title']}\n\n"
+    text += f"{cap['caption']}\n\n{' '.join(cap['hashtags'])}\n"
     if cap.get("tags"):
         text += f"\nTags: {', '.join(cap['tags'])}\n"
     if cap.get("tiktok"):
@@ -1440,6 +1562,31 @@ def hook_image(hook, W, tmp: Path):
     return f, h
 
 
+WATERMARK_FILE = Path(__file__).with_name("watermark.txt")
+
+
+def default_watermark() -> str:
+    """Your handle from watermark.txt next to clipper.py (git-ignored), else none."""
+    try:
+        return WATERMARK_FILE.read_text().strip().splitlines()[0].strip()
+    except (OSError, IndexError):
+        return ""
+
+
+def watermark_image(text, tmp: Path):
+    """Your handle as small, slightly see-through white text with a soft outline; (path, w, h)."""
+    from PIL import Image, ImageDraw
+    font = overlay_font(32)
+    probe = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+    w = int(probe.textlength(text, font=font)) + 16
+    img = Image.new("RGBA", (w, 32 + 20), (0, 0, 0, 0))
+    ImageDraw.Draw(img).text((8, 6), text, font=font, fill=(255, 255, 255, 190),
+                             stroke_width=3, stroke_fill=(0, 0, 0, 140))
+    f = tmp / "watermark.png"
+    img.save(f)
+    return f, img.width, img.height
+
+
 def teaser_window(clip: Clip):
     """The 1-3.5 s to replay at the very start: the hook line if it can be found in the
     clip's words, else the most exciting moment. None if it's already in the opening."""
@@ -1488,11 +1635,12 @@ def finish(video: Path, clip: Clip, box, W, H, a):
     want_title = a.overlay in ("all", "title") and bool(title)
     want_cap = a.overlay in ("all", "captions") and bool(clip.words)
     want_thumb = not a.no_thumbnail
+    mark = (getattr(a, "watermark", "") or "").strip()
     clip_dur = clip.end - clip.start
     tw = None if getattr(a, "no_teaser", False) else teaser_window(clip)
     T = (tw[1] - tw[0]) if tw else 0.0
     dur = clip_dur + T
-    if not (want_title or want_cap or want_thumb or tw):
+    if not (want_title or want_cap or want_thumb or tw or mark):
         return
     if tw:
         log(f"  cold open: {T:.1f}s from {tw[0] - clip.start:.1f}s in")
@@ -1504,10 +1652,20 @@ def finish(video: Path, clip: Clip, box, W, H, a):
         cap_y, title_bottom = bottom + 40, top - 40
     else:       # full-frame vertical: title near the top, captions in the lower middle
         cap_y, title_bottom = int(H * 0.62), None
-    tf = None
+    tf = wf = None
+    if mark:
+        wf, ww, wh = watermark_image(mark, tmp)
     if title:
         tf, th = title_image(title, W, tmp)
+        if wf and want_title and title_bottom:   # make room for the handle under the card
+            title_bottom = box[0] - 24 - wh
         ty = max(30, title_bottom - th) if title_bottom else int(H * 0.08)
+    if wf:      # your handle, centred under the title card like a byline; with no title,
+        # small on the left just below the video, clear of webcams and the apps' buttons
+        if tf and want_title:
+            wx, wy = (W - ww) // 2, ty + th + 2
+        else:
+            wx, wy = 24, (box[1] + 2) if box else int(H * 0.26)
     frame = tmp / "frame.png"
     if want_thumb:  # grab the frame before captions are burned in
         run(["ffmpeg", "-v", "error", "-y", "-ss", f"{clip_dur * 0.4:.2f}", "-i", str(video),
@@ -1516,6 +1674,9 @@ def finish(video: Path, clip: Clip, box, W, H, a):
     if want_title:
         inputs += ["-loop", "1", "-i", str(tf)]
         steps.append(f"overlay=0:{ty}:shortest=1")
+    if wf:
+        inputs += ["-loop", "1", "-i", str(wf)]
+        steps.append(f"overlay={wx}:{wy}:shortest=1")
     if want_cap:
         chunks = caption_chunks(clip.words, clip.start, clip.end)
         if tw:  # teaser captions first, then the clip's, shifted by the teaser length
@@ -1565,6 +1726,8 @@ def finish(video: Path, clip: Clip, box, W, H, a):
         img = Image.open(frame).convert("RGBA")
         if tf:
             img.alpha_composite(Image.open(tf), (0, ty))
+        if wf and tf and want_title:
+            img.alpha_composite(Image.open(wf), (wx, wy))
         if hook:
             hf, hh = hook_image(hook, W, tmp)
             hy = cap_y if box else int(H * 0.60)
@@ -1605,7 +1768,7 @@ def update_posting_log(path: Path, folder: str, clips, meta: dict):
                          "claude": (c.llm or {}).get("score", ""),
                          "score": round(c.score, 3),
                          "source_url": meta.get("url", ""),
-                         "source_at": f"{int(c.start // 60)}:{c.start % 60:04.1f}"})
+                         "source_at": fmt_time(c.start + meta.get("offset", 0))})
     with path.open("w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=LOG_FIELDS)
         w.writeheader()
@@ -1650,7 +1813,8 @@ def main():
                     help="auto picks per clip: screen (facecam+gameplay), split (two people), "
                          "track (follow one face) or blur")
     ap.add_argument("--chat", default=None, help="chat replay file (YouTube live_chat.json, "
-                    "TwitchDownloader JSON, or '[hh:mm:ss] msg' text). Auto-fetched for YouTube URLs")
+                    "TwitchDownloader JSON, or '[hh:mm:ss] msg' text). Auto-fetched for YouTube URLs, and for "
+                    "Twitch VODs when TwitchDownloaderCLI is installed")
     ap.add_argument("--no-chat", action="store_true", help="ignore chat even if available")
     ap.add_argument("--chat-delay", type=float, default=4.0, help="seconds chat lags behind the moment")
     ap.add_argument("--chat-weight", type=float, default=0.55, help="0-1, how much chat counts vs audio")
@@ -1658,8 +1822,11 @@ def main():
     ap.add_argument("--lang", default=None, help="language code, e.g. en (default: detect)")
     ap.add_argument("--no-transcribe", action="store_true", help="skip transcription (fastest)")
     ap.add_argument("--llm", action="store_true", help="re-rank candidates with Claude (needs ANTHROPIC_API_KEY)")
-    ap.add_argument("--start", type=float, default=0, help="only look after this time (s)")
-    ap.add_argument("--end", type=float, default=None, help="only look before this time (s)")
+    ap.add_argument("--start", type=parse_time, default=0,
+                    help="only look after this time (seconds or 1:30:00); for a URL, only "
+                         "this part is downloaded")
+    ap.add_argument("--end", type=parse_time, default=None,
+                    help="only look before this time (seconds or 1:30:00)")
     ap.add_argument("--format", choices=["portrait", "landscape", "both"], default=None,
                     help="portrait: 9:16 crop; landscape: whole frame inside the 9:16 Short with black bars; "
                          "both: render each "
@@ -1668,6 +1835,10 @@ def main():
                     "(landscape clips use the same size, letterboxed)")
     ap.add_argument("--overlay", choices=["all", "captions", "title", "none"], default="all",
                     help="burn in word-by-word captions and/or a title bar (default: both)")
+    ap.add_argument("--watermark", default=None,
+                    help="your handle, burned in small under the title card "
+                         "(default: the first line of watermark.txt next to clipper.py; "
+                         "--watermark '' for none)")
     ap.add_argument("--no-teaser", action="store_true",
                     help="don't open each clip with a 1-3 s preview of its best line")
     ap.add_argument("--no-thumbnail", action="store_true", help="don't save a thumbnail .jpg per clip")
@@ -1677,6 +1848,8 @@ def main():
                     help="post caption (title, text, hashtags) per clip. auto: written by Claude "
                          "when credentials are set, else basic; basic: offline, from the transcript")
     a = ap.parse_args()
+    if a.watermark is None:
+        a.watermark = default_watermark()
     if a.format is None:
         a.format = ask_format() if (sys.stdin.isatty() and not a.analyze_only) else "portrait"
     log(f"format: {a.format}")
@@ -1688,7 +1861,16 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     W, H = (int(v) for v in a.size.lower().split("x"))
 
-    src, chat_file, meta = ingest(a.input, work, want_chat=not a.no_chat and not a.chat)
+    is_url = bool(re.match(r"^https?://", a.input))
+    section = (a.start, a.end) if is_url and (a.start or a.end) else None
+    # landscape clips shrink the frame to the Short's width, so 720p looks the same
+    # and is about half the download (streams run for hours)
+    max_h = 720 if a.format == "landscape" and W <= 1080 else 1080
+    src, chat_file, meta = ingest(a.input, work, want_chat=not a.no_chat and not a.chat,
+                                  section=section, max_height=max_h)
+    offset = meta.get("offset", 0)   # the file starts this far into the original video
+    if section:
+        a.start, a.end = 0, None
     # every video gets its own folder: "<title> - <creator> - <upload date>"
     out = base / folder_name(meta)
     out.mkdir(parents=True, exist_ok=True)
@@ -1713,6 +1895,9 @@ def main():
     excite, chat_ex = audio_ex, None
     if chat_file:
         msgs = load_chat(chat_file)
+        if offset and msgs and sorted(t for t, _ in msgs)[len(msgs) // 2] >= offset:
+            # chat times count from the start of the stream, the file from the cut
+            msgs = [(t - offset, m) for t, m in msgs if t >= offset]
         log(f"chat: {len(msgs)} messages from {chat_file.name}")
         if len(msgs) >= 50:
             chat_ex = chat_features(msgs, n, a.chat_delay)
@@ -1779,7 +1964,8 @@ def main():
     for k, c in enumerate(clips, 1):
         stem = clip_stem(k, c)
         name = f"{stem}.mp4"
-        lname = f"{stem} (landscape).mp4" if c.caption else f"{stem}_landscape.mp4"
+        # one format: just the name; with --format both the landscape copy gets a suffix
+        lname = f"{stem} landscape.mp4" if portrait else name
         c.files = ([name] if portrait else []) + ([lname] if landscape else [])
         c.file = c.files[0]
         if c.caption:
