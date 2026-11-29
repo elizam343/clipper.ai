@@ -39,6 +39,7 @@ SR = 16000          # analysis sample rate
 HOP = 0.1           # loudness hop (s)
 RES = 0.5           # scoring resolution (s)
 LAYOUTS = ["auto", "track", "split", "screen", "blur"]
+SCREEN_TOP = 0.35  # facecam panel height in the screen layout, as a share of the frame
 SCREEN_MOTION = 4.0  # mean pixel change (0-255) outside the facecam that counts as gameplay
 
 
@@ -1339,7 +1340,7 @@ def render_split(path, clip, info, faces, out, W, H, crf):
 
 def render_screen(path, clip, info, cam, out, W, H, crf):
     sw, sh = info["width"], info["height"]
-    top = even(H * 0.35)
+    top = even(H * SCREEN_TOP)
     bottom = H - top
     cam_box = face_crop(cam, W / top, info, scale=3.0, up=0.5)
     gh = sh
@@ -1660,6 +1661,8 @@ def finish(video: Path, clip: Clip, box, W, H, a):
         if wf and want_title and title_bottom:   # make room for the handle under the card
             title_bottom = box[0] - 24 - wh
         ty = max(30, title_bottom - th) if title_bottom else int(H * 0.08)
+        if clip.layout == "screen":  # on the seam between facecam and gameplay, off the face
+            ty = even(H * SCREEN_TOP) - th // 2
     if wf:      # your handle, centred under the title card like a byline; with no title,
         # small on the left just below the video, clear of webcams and the apps' buttons
         if tf and want_title:
