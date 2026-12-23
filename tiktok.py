@@ -41,6 +41,7 @@ import sys
 from pathlib import Path
 
 import clipper
+import upload
 
 
 def log(*a):
@@ -76,7 +77,7 @@ def claude_lines(clips, meta: dict):
         "- line: " + clipper.TIKTOK_LINE_RULES + ". Base it on what happens in the transcript\n"
         "- hashtags: " + clipper.TIKTOK_TAG_RULES + "\n"
         "No profanity or swear words (even censored) and no sexual references. "
-        "Don't invent events.\n\n" + json.dumps(items))
+        + clipper.RESTRICTED_WORDS_RULE + " Don't invent events.\n\n" + json.dumps(items))
     schema = {"type": "object", "properties": {"captions": {"type": "array", "items": {
         "type": "object",
         "properties": {"id": {"type": "integer"}, "line": {"type": "string"},
@@ -119,8 +120,7 @@ def captions(folder: Path, force: bool):
         line, tags = got.get(i, (cap["title"], cap.get("hashtags") or []))
         cap["tiktok"] = clipper.clean_tiktok(clipper.tiktok_caption(line, tags, meta))
         for f in c["files"]:
-            stem = f.replace(" (landscape).mp4", "").removesuffix(".mp4")
-            txt = folder / f"{stem}.txt"
+            txt = upload.caption_file(folder, f)
             if txt.exists():
                 set_tiktok_block(txt, cap["tiktok"])
     js_path.write_text(json.dumps(js, indent=2))
@@ -290,8 +290,7 @@ def resolve_clips(queue_dir: Path, numbers, files):
         out.append((f, f.name, f.parent))
     res = []
     for video, fname, folder in out:
-        stem = fname.replace(" (landscape).mp4", "").removesuffix(".mp4")
-        txt = folder / f"{stem}.txt"
+        txt = upload.caption_file(folder, fname)
         if not video.exists() or not txt.exists():
             sys.exit(f"[tiktok] can't find {video.name} and its .txt")
         res.append((video, txt, folder.name, fname))
@@ -313,7 +312,7 @@ def post(clips, privacy: str, allow_comments: bool, allow_duet: bool, allow_stit
     max_s = info.get("max_video_post_duration_sec") or 0
     plan = []
     for video, txt, folder, fname in clips:
-        caption = social_block(txt) or upload.read_caption(txt)["title"]
+        caption = social_block(txt) or upload.read_caption(txt)["short_title"]
         secs = video_seconds(video)
         if max_s and secs > max_s:
             sys.exit(f"[tiktok] {video.name} is {secs:.0f}s; this account allows {max_s}s")
@@ -417,14 +416,14 @@ def queue(folders, per_day: int, days: int, times, start: dt.date, log_path: Pat
         day = start + dt.timedelta(days=k // per_day)
         at = dt.datetime.combine(day, times[k % per_day])
         label = f"{at:%a %b %d} {at:%-I%p}".replace("AM", "am").replace("PM", "pm")
-        name = f"{k + 1:02d} - {label} - {e['video'].stem.replace(' (landscape)', '')}.mp4"
+        name = f"{k + 1:02d} - {label} - {e['video'].stem.replace(' (landscape)', '').removesuffix(' landscape')}.mp4"
         try:
             os.link(e["video"], out / name)   # hard link: no extra disk space
         except OSError:
             shutil.copy2(e["video"], out / name)
         items.append(dict(n=k + 1, name=name, at=at.isoformat(timespec="minutes"),
                           folder=str(e["video"].parent.resolve()), file=e["file"]))
-        cap = social_block(e["txt"]) or upload.read_caption(e["txt"])["title"]
+        cap = social_block(e["txt"]) or upload.read_caption(e["txt"])["short_title"]
         on_yt = yt.get((e["folder"], e["file"]))
         lines.append(f"=== {k + 1:02d}  {label}  ({e['folder'].split(' - ')[0][:40]}"
                      f"{'; on YouTube ' + on_yt[:10] if on_yt else ''})\n{cap}\n")
