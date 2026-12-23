@@ -39,6 +39,8 @@ SR = 16000          # analysis sample rate
 HOP = 0.1           # loudness hop (s)
 RES = 0.5           # scoring resolution (s)
 LAYOUTS = ["auto", "track", "split", "screen", "blur"]
+TARGET_SECONDS = 30  # most clips should land around here...
+HARD_MAX_SECONDS = 60  # ...and none may go past this, even when the action keeps going
 TITLE_SECONDS = 3.0  # full-frame clips: the title card shows this long, then gets out of the way
 SCREEN_TOP = 0.35  # facecam panel height in the screen layout, as a share of the frame
 SCREEN_MOTION = 4.0  # mean pixel change (0-255) outside the facecam that counts as gameplay
@@ -144,21 +146,7 @@ def ingest(src: str, workdir: Path, want_chat: bool, section=None, max_height=10
         if res.returncode or not lines or not Path(lines[-1]).exists():
             sys.exit("download failed")
         vid = Path(lines[-1])
-        meta = {}
-        info = vid.with_suffix(".info.json")
-        if info.exists():
-            j = json.loads(info.read_text())
-            d = j.get("upload_date") or ""
-            plat = platform_name(j.get("extractor_key") or j.get("extractor"))
-            meta = dict(title=clean_stream_title(j.get("title")) if plat == "Twitch" else j.get("title"),
-                        creator=j.get("channel") or j.get("uploader"), platform=plat,
-                        date=f"{d[:4]}-{d[4:6]}-{d[6:]}" if len(d) == 8 else None,
-                        url=j.get("webpage_url") or src, id=j.get("id"),
-                        summary=first_paragraph(j.get("description") or ""),
-                        handle=j.get("uploader_id") if str(j.get("uploader_id", "")).startswith("@") else None,
-                        tags=[str(x) for x in j.get("tags") or []],
-                        chapters=[dict(start=c.get("start_time", 0), end=c.get("end_time"),
-                                       title=c.get("title", "")) for c in j.get("chapters") or []])
+        meta = ytdlp_meta(vid.with_suffix(".info.json"), src)
         if section:
             meta["offset"] = section[0]
         chat = None
@@ -182,7 +170,7 @@ def ingest(src: str, workdir: Path, want_chat: bool, section=None, max_height=10
             if cand.exists():
                 chat = cand
                 break
-    return p, chat, local_meta(p)
+    return p, chat, ytdlp_meta(p.with_suffix(".info.json"), str(p)) or local_meta(p)
 
 
 def first_paragraph(desc: str) -> str:
@@ -197,6 +185,24 @@ def first_paragraph(desc: str) -> str:
         if len(text) >= 15:
             return text[:300]
     return ""
+
+
+def ytdlp_meta(info: Path, src: str = "") -> dict:
+    """Title / creator / date / etc. from a yt-dlp .info.json next to a video ({} if none)."""
+    if not info.exists():
+        return {}
+    j = json.loads(info.read_text())
+    d = j.get("upload_date") or ""
+    plat = platform_name(j.get("extractor_key") or j.get("extractor"))
+    return dict(title=clean_stream_title(j.get("title")) if plat == "Twitch" else j.get("title"),
+                creator=j.get("channel") or j.get("uploader"), platform=plat,
+                date=f"{d[:4]}-{d[4:6]}-{d[6:]}" if len(d) == 8 else None,
+                url=j.get("webpage_url") or src, id=j.get("id"),
+                summary=first_paragraph(j.get("description") or ""),
+                handle=j.get("uploader_id") if str(j.get("uploader_id", "")).startswith("@") else None,
+                tags=[str(x) for x in j.get("tags") or []],
+                chapters=[dict(start=c.get("start_time", 0), end=c.get("end_time"),
+                               title=c.get("title", "")) for c in j.get("chapters") or []])
 
 
 def local_meta(p: Path) -> dict:
@@ -942,7 +948,8 @@ def claude_captions(clips, meta: dict):
         "Only when the clip has nothing famous or searchable in it, use a short line quoted from "
         "the transcript instead. The transcript is auto-generated and can mishear names; "
         "spell games, characters and creators the way fans do (e.g. Yandere Simulator, not "
-        "'young dairy simulator')\n"
+        "'young dairy simulator'). No hashtags in it; the creator and game hashtags are "
+        "added after it automatically\n"
         "- hook: the clip's most attention-grabbing line for the thumbnail, quoted word for "
         "word (or lightly trimmed) from the transcript, 2 to 7 words, different from the title. "
         "Pick the line people would repeat: a shout, a punchline, a wild claim\n"
@@ -984,7 +991,7 @@ def claude_captions(clips, meta: dict):
             messages=[{"role": "user", "content": prompt}])
     except (anthropic.AuthenticationError, TypeError):
         # TypeError: the SDK found no API key / auth token / profile at all
-        log("captions: no Claude credentials (set ANTHROPIC_API_KEY); using basic captions")
+        log("captions: no Claude credentials (run `ant auth login` or set ANTHROPIC_API_KEY); using basic captions")
         return None
     except anthropic.APIError as ex:
         log("captions: Claude request failed; using basic captions:", ex)
@@ -1012,11 +1019,35 @@ def claude_captions(clips, meta: dict):
             cap += "\n" + credit_line(meta)
         tiktok = tiktok_caption(d.get("tiktok") or d["title"],
                                 re.findall(r"#\w+", d.get("tiktok") or "") or tags, meta)
-        out.append(dict(title=d["title"], youtube_title=d.get("youtube_title", ""), caption=cap,
+        yt_title = youtube_title_hashtags(d.get("youtube_title", ""), d["hashtags"], meta)
+        out.append(dict(title=d["title"], youtube_title=yt_title, caption=cap,
                         hashtags=youtube_hashtags(tiktok) or tags, hook=d.get("hook", ""),
                         tags=youtube_tags(c, meta, first=d["tags"]), source="claude",
                         tiktok=tiktok))
     return out
+
+
+def youtube_title_hashtags(title: str, hashtags, meta: dict) -> str:
+    """'<title> #creator #game': the 2 hashtags go at the end of the YouTube title.
+
+    The creator's hashtag comes first. Left as-is if the title already has a hashtag, and
+    the hashtags are dropped if they would push it past YouTube's 100-character limit."""
+    title = (title or "").strip()
+    if not title or "#" in title:
+        return title
+    tags = []
+    for t in hashtags or []:
+        t = "#" + re.sub(r"\W", "", t.lstrip("#")).lower()
+        if len(t) > 1 and t != "#shorts" and t not in tags:
+            tags.append(t)
+    creator = re.sub(r"\W", "", (meta.get("creator") or "")).lower()
+
+    def is_creator(t):
+        name = t[1:]
+        return bool(creator) and (name in creator or creator in name)
+    tags = sorted(tags, key=lambda t: not is_creator(t))[:2]
+    out = f"{title} {' '.join(tags)}".strip()
+    return out if len(out) <= 100 else title
 
 
 def make_captions(clips, meta: dict, use_claude: bool):
@@ -1066,16 +1097,15 @@ def llm_rerank(clips, model="claude-sonnet-5-5"):
     except ImportError:
         log("anthropic not installed; skipping --llm")
         return clips
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        log("ANTHROPIC_API_KEY not set; skipping --llm")
-        return clips
     items = [dict(id=i, seconds=round(c.end - c.start), transcript=c.text[:1500])
              for i, c in enumerate(clips)]
     prompt = (
         "You pick moments from a long video to post as YouTube Shorts / TikToks. "
         "For each candidate, rate 0-10 how well it works as a standalone short: "
         "strong first 3 seconds, a clear payoff, makes sense without context, "
-        "emotion/humour/surprise. Reply with JSON only: "
+        "emotion/humour/surprise. Length: around 30 seconds is ideal. A clip over 30 s is fine "
+        "only if something is happening the whole time (nonstop reactions, no dull stretch); "
+        "score a long clip lower if it drags. Clips are never over 60 s. Reply with JSON only: "
         '[{"id":0,"score":7,"reason":"..."}].\n\n' + json.dumps(items))
     try:
         msg = anthropic.Anthropic().messages.create(
@@ -1692,16 +1722,19 @@ def finish(video: Path, clip: Clip, box, W, H, a):
         states = caption_images(chunks, W, band_h, tmp)
         if states:
             from PIL import Image
-            blank = tmp / "blank.png"    # the list names files relative to itself
+            blank = tmp / "blank.png"
             Image.new("RGBA", (W, band_h), (0, 0, 0, 0)).save(blank)
+
+            def entry(p):  # absolute: ffmpeg cuts relative paths at a '#' in the folder name
+                return "file '" + str(p.resolve()).replace("'", "'\\''") + "'"
             lines, t = [], 0.0
             for f, s0, s1 in states:
                 if s0 > t + 0.01:
-                    lines.append(f"file '{blank.name}'\nduration {s0 - t:.3f}")
-                lines.append(f"file '{f.name}'\nduration {s1 - max(s0, t):.3f}")
+                    lines.append(f"{entry(blank)}\nduration {s0 - t:.3f}")
+                lines.append(f"{entry(f)}\nduration {s1 - max(s0, t):.3f}")
                 t = max(s1, t)
-            lines.append(f"file '{blank.name}'\nduration {max(dur - t, 0) + 1:.3f}")
-            lines.append(f"file '{blank.name}'")
+            lines.append(f"{entry(blank)}\nduration {max(dur - t, 0) + 1:.3f}")
+            lines.append(entry(blank))
             lst = tmp / "captions.txt"
             lst.write_text("\n".join(lines) + "\n")
             inputs += ["-f", "concat", "-safe", "0", "-i", str(lst)]
@@ -1815,7 +1848,9 @@ def main():
     ap.add_argument("--min-clips", type=int, default=2, help="automatic count: at least this many")
     ap.add_argument("--max-clips", type=int, default=10, help="automatic count: at most this many")
     ap.add_argument("--min", type=float, default=15, help="min clip length (s)")
-    ap.add_argument("--max", type=float, default=90, help="max clip length (s); each clip is as long as its moment, up to this")
+    ap.add_argument("--max", type=float, default=HARD_MAX_SECONDS,
+                    help=f"max clip length (s, capped at {HARD_MAX_SECONDS}); each clip is as long as its "
+                         f"moment: ~{TARGET_SECONDS}s usually, longer only when the action never lets up")
     ap.add_argument("--layout", choices=LAYOUTS, default="auto",
                     help="auto picks per clip: screen (facecam+gameplay), split (two people), "
                          "track (follow one face) or blur")
@@ -1828,12 +1863,15 @@ def main():
     ap.add_argument("--whisper", default="small", help="Whisper model (tiny/base/small/medium/large-v3)")
     ap.add_argument("--lang", default=None, help="language code, e.g. en (default: detect)")
     ap.add_argument("--no-transcribe", action="store_true", help="skip transcription (fastest)")
-    ap.add_argument("--llm", action="store_true", help="re-rank candidates with Claude (needs ANTHROPIC_API_KEY)")
+    ap.add_argument("--llm", action="store_true", help="re-rank candidates with Claude (needs `ant auth login` or ANTHROPIC_API_KEY)")
     ap.add_argument("--start", type=parse_time, default=0,
                     help="only look after this time (seconds or 1:30:00); for a URL, only "
                          "this part is downloaded")
     ap.add_argument("--end", type=parse_time, default=None,
                     help="only look before this time (seconds or 1:30:00)")
+    ap.add_argument("--exact", action="store_true",
+                    help="make one clip of exactly --start to --end (no snapping to sentences); "
+                         "for re-cutting a clip by hand")
     ap.add_argument("--format", choices=["portrait", "landscape", "both"], default=None,
                     help="portrait: 9:16 crop; landscape: whole frame inside the 9:16 Short with black bars; "
                          "both: render each "
@@ -1846,8 +1884,10 @@ def main():
                     help="your handle, burned in small under the title card "
                          "(default: the first line of watermark.txt next to clipper.py; "
                          "--watermark '' for none)")
-    ap.add_argument("--no-teaser", action="store_true",
-                    help="don't open each clip with a 1-3 s preview of its best line")
+    ap.add_argument("--teaser", dest="no_teaser", action="store_false",
+                    help="open each clip with a 1-3 s preview of its best line (off by default)")
+    ap.add_argument("--no-teaser", dest="no_teaser", action="store_true", default=True,
+                    help=argparse.SUPPRESS)  # the default now; kept so old commands still work
     ap.add_argument("--no-thumbnail", action="store_true", help="don't save a thumbnail .jpg per clip")
     ap.add_argument("--crf", type=int, default=20, help="x264 quality (lower = better)")
     ap.add_argument("--analyze-only", action="store_true", help="write clips.json, don't render")
@@ -1855,6 +1895,12 @@ def main():
                     help="post caption (title, text, hashtags) per clip. auto: written by Claude "
                          "when credentials are set, else basic; basic: offline, from the transcript")
     a = ap.parse_args()
+    if a.max > HARD_MAX_SECONDS:
+        log(f"--max {a.max:g}s is over the {HARD_MAX_SECONDS}s limit; using {HARD_MAX_SECONDS}s")
+        a.max = HARD_MAX_SECONDS
+    if not a.no_teaser:  # a teaser adds up to 3.5 s in front; the finished clip still stays under the cap
+        a.max = min(a.max, HARD_MAX_SECONDS - 3.5)
+    a.min = min(a.min, a.max)
     if a.watermark is None:
         a.watermark = default_watermark()
     if a.format is None:
@@ -1922,6 +1968,12 @@ def main():
     silent = np.where(mask, silent, True)
 
     cands = grow_moments(excite, silent, a.min, a.max)
+    if a.exact:   # one clip, exactly the range asked for (a section download already starts at 0)
+        e0 = min(a.end or info["duration"], info["duration"], a.start + HARD_MAX_SECONDS)
+        best = max(cands, key=lambda c: c.score) if cands else None
+        cands = [Clip(round(a.start, 2), round(e0, 2), best.score if best else 1.0,
+                      dict(best.parts) if best else {})]
+        a.count = 1
     use_llm = a.llm and not a.no_transcribe
     if a.count:
         pool = pick(cands, a.count * 3 if use_llm else a.count)
@@ -1942,7 +1994,10 @@ def main():
             except Exception as ex:
                 log("transcription unavailable, snapping to silences instead:", ex)
                 transcribe = False
-        snap(c, segs, silent, a.min, a.max, info["duration"])
+        if a.exact:
+            c.text = " ".join(g["text"] for g in segs if g["end"] > c.start and g["start"] < c.end)
+        else:
+            snap(c, segs, silent, a.min, a.max, info["duration"])
         c.words = [(ws, we, w) for g in segs for ws, we, w in g["words"]
                    if we > c.start and ws < c.end]
         i0, i1 = int(c.start / RES), max(int(c.start / RES) + 1, int(c.end / RES))
